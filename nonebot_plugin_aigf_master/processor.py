@@ -246,7 +246,7 @@ class MessageProcessor:
         timezone_name = self.config.aigfm_timezone
         window = self._dedup_window()
         visible = [rec for rec in self._invoke_log
-                   if window == 0 or seconds_between(now, rec.time, timezone_name) <= window]
+                   if window == 0 or 0 <= seconds_between(now, rec.time, timezone_name) <= window]
         lines: list[str] = []
         for rec in visible[-_LEDGER_DISPLAY:]:
             rec_time = to_timezone(rec.time, timezone_name)
@@ -266,7 +266,7 @@ class MessageProcessor:
         window = self._dedup_window()
         key, uid = _parts_key(parts), str(user_id)
         return any(
-            (window == 0 or seconds_between(now, rec.time, timezone_name) <= window)
+            (window == 0 or 0 <= seconds_between(now, rec.time, timezone_name) <= window)
             and rec.command == command and rec.parts_key == key and rec.user_id == uid
             for rec in self._invoke_log
         )

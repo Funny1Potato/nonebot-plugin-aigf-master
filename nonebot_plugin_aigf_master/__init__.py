@@ -556,7 +556,7 @@ async def _batch_processor(group_id: int):
             elif len(chunk) >= 2:
                 prev = chunk[-2]
                 if (last_msg.user_id == prev.user_id and
-                        seconds_between(last_msg.time, prev.time, plugin_config.aigfm_timezone) < plugin_config.aigfm_merge_window):
+                        0 <= seconds_between(last_msg.time, prev.time, plugin_config.aigfm_timezone) < plugin_config.aigfm_merge_window):
                     effective_timeout = plugin_config.aigfm_incomplete_timeout
             reached_time = (now - last_time) >= effective_timeout
 

@@ -1,6 +1,6 @@
 """时间与时区工具"""
 
-from datetime import datetime
+from datetime import datetime, timezone
 from functools import lru_cache
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -18,7 +18,7 @@ def get_timezone(name: str) -> ZoneInfo:
     except ZoneInfoNotFoundError as exc:
         raise ValueError(
             f"无法加载时区 {name!r}：请确认它是有效的 IANA 时区名称（如 Asia/Shanghai），"
-            "并已安装 tzdata（Windows 下需安装 tzdata 包）"
+            "并已安装 tzdata 包（系统时区数据库缺失时用于回退）"
         ) from exc
     except ValueError as exc:
         raise ValueError(
@@ -58,6 +58,11 @@ def to_timezone(dt: datetime, timezone_name: str) -> datetime:
     return dt.astimezone(tz)
 
 
+def to_utc(dt: datetime, timezone_name: str) -> datetime:
+    """比较和排序使用 UTC；naive datetime 仍按配置时区解释。"""
+    return to_timezone(dt, timezone_name).astimezone(timezone.utc)
+
+
 def seconds_between(later: datetime, earlier: datetime, timezone_name: str) -> float:
-    """计算两个时间之差，自动统一时区，避免 naive/aware 混用报错"""
-    return (to_timezone(later, timezone_name) - to_timezone(earlier, timezone_name)).total_seconds()
+    """计算真实经过秒数，避免夏令时跳时/重复时刻和 naive/aware 混用问题。"""
+    return (to_utc(later, timezone_name) - to_utc(earlier, timezone_name)).total_seconds()

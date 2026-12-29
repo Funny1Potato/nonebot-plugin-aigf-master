@@ -5,21 +5,21 @@ from datetime import datetime
 
 from .config import PluginConfig
 from .models import ChatMessage, PluginCommand, PluginMessage, RolePreset
-from .time_utils import now_local, seconds_between, to_timezone
+from .time_utils import now_local, seconds_between, to_timezone, to_utc
 
 _WEEKDAYS = ("星期一", "星期二", "星期三", "星期四", "星期五", "星期六", "星期日")
 
 
 def _merge_consecutive(messages: list[ChatMessage], window: float,
                        timezone_name: str) -> list[ChatMessage]:
-    """合并同一用户在时间窗口内的连续消息"""
+    """合并同一用户在时间窗口内的连续消息；乱序事件独立保留。"""
     if not messages:
         return []
     merged: list[ChatMessage] = []
     for msg in messages:
         if (merged and msg.user_id and
                 msg.user_id == merged[-1].user_id and
-                seconds_between(msg.time, merged[-1].time, timezone_name) <= window):
+                0 <= seconds_between(msg.time, merged[-1].time, timezone_name) <= window):
             merged[-1] = ChatMessage(
                 time=merged[-1].time, user_name=merged[-1].user_name,
                 content=merged[-1].content + " " + msg.content, user_id=merged[-1].user_id,
@@ -515,7 +515,7 @@ def _build_recent_str(
             continue
         entries.append((msg.time, f"{_fmt_time(msg.time, timezone_name) if show_time else ''}{msg.user_name}: {msg.content}"))
 
-    entries.sort(key=lambda x: to_timezone(x[0], timezone_name))
+    entries.sort(key=lambda x: to_utc(x[0], timezone_name))
     return "\n".join(text for _, text in entries) or "无"
 
 
