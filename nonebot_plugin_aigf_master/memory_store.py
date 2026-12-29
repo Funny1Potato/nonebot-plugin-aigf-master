@@ -4,20 +4,22 @@
 """
 
 import json
-from datetime import datetime
 from pathlib import Path
 
 import anyio
 from nonebot import logger
 
 from .models import MemoryOps
+from .time_utils import DEFAULT_TIMEZONE, now_local
 
 
 class MemoryStore:
     """每群独立的记忆存储"""
 
-    def __init__(self, group_id: str, data_dir: Path):
+    def __init__(self, group_id: str, data_dir: Path,
+                 timezone_name: str = DEFAULT_TIMEZONE):
         self.group_id = group_id
+        self._timezone_name = timezone_name
         self._group_dir = data_dir / "memory" / group_id
         self._group_dir.mkdir(parents=True, exist_ok=True)
         self._friends_dir = data_dir / "memory" / "friends"
@@ -332,7 +334,7 @@ class MemoryStore:
                         "meaning": item.get("meaning", ""),
                         "context": item.get("context", ""),
                         "usage_examples": item.get("usage_examples", []),
-                        "first_seen": datetime.now().strftime("%Y-%m-%d"),
+                        "first_seen": now_local(self._timezone_name).strftime("%Y-%m-%d"),
                         "usage_count": 1,
                         "source": item.get("source", "learned"),
                     }

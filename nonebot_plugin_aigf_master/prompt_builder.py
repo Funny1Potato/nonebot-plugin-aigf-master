@@ -5,17 +5,21 @@ from datetime import datetime
 
 from .config import PluginConfig
 from .models import ChatMessage, PluginCommand, PluginMessage, RolePreset
+from .time_utils import now_local, seconds_between, to_timezone, to_utc
+
+_WEEKDAYS = ("星期一", "星期二", "星期三", "星期四", "星期五", "星期六", "星期日")
 
 
-def _merge_consecutive(messages: list[ChatMessage], window: float) -> list[ChatMessage]:
-    """合并同一用户在时间窗口内的连续消息"""
+def _merge_consecutive(messages: list[ChatMessage], window: float,
+                       timezone_name: str) -> list[ChatMessage]:
+    """合并同一用户在时间窗口内的连续消息；乱序事件独立保留。"""
     if not messages:
         return []
     merged: list[ChatMessage] = []
     for msg in messages:
         if (merged and msg.user_id and
                 msg.user_id == merged[-1].user_id and
-                (msg.time - merged[-1].time).total_seconds() <= window):
+                0 <= seconds_between(msg.time, merged[-1].time, timezone_name) <= window):
             merged[-1] = ChatMessage(
                 time=merged[-1].time, user_name=merged[-1].user_name,
                 content=merged[-1].content + " " + msg.content, user_id=merged[-1].user_id,
@@ -38,9 +42,10 @@ def _energy_description(energy: float) -> str:
         return "完全不想说话，能不说就不说"
 
 
-def _fmt_time(dt: datetime) -> str:
-    """消息时间前缀（如 [09-11 14:30]），用于开启时标注消息时间"""
-    return f"[{dt.strftime('%m-%d %H:%M')}] "
+def _fmt_time(dt: datetime, timezone_name: str) -> str:
+    """消息发送时间前缀（如 [2026-09-11 14:30]）"""
+    local_dt = to_timezone(dt, timezone_name)
+    return f"[{local_dt.strftime('%Y-%m-%d %H:%M')}] "
 
 
 def build_prompt(
@@ -62,11 +67,21 @@ def build_prompt(
     preset: RolePreset | None,
     image_mode: str,
     config: PluginConfig,
+    now: datetime | None = None,
 ) -> str:
     """构建完整的 LLM prompt"""
 
+    timezone_name = config.aigfm_timezone
+    current_time = to_timezone(now, timezone_name) if now is not None else now_local(timezone_name)
+    current_time_str = (
+        f"当前时间：{current_time.strftime('%Y-%m-%d %H:%M:%S')}"
+        f"（{_WEEKDAYS[current_time.weekday()]}，时区 {timezone_name}）\n"
+        "时间说明：聊天记录开头若有 [YYYY-MM-DD HH:MM]，那是该消息的发送时间；"
+        "“今天、昨天、刚刚、明天”等相对时间均以当前时间为准。"
+    )
+
     window = config.aigfm_merge_window
-    merged_chunk = _merge_consecutive(new_messages, window)
+    merged_chunk = _merge_consecutive(new_messages, window, timezone_name)
 
     # 预设知识
     preset_knowledge = ""
@@ -101,13 +116,14 @@ def build_prompt(
     batch_ids = {id(m) for m in new_messages}
     history = [m for m in recent_messages if id(m) not in batch_ids]
     recent = history[-config.aigfm_recent_messages:]
-    recent = _merge_consecutive(recent, window)
+    recent = _merge_consecutive(recent, window, timezone_name)
     recent_str = _build_recent_str(recent, context_bus_messages, bot_name, window, new_messages,
+                                   timezone_name=timezone_name,
                                    show_time=config.aigfm_show_message_time)
 
     # 新消息（插件/bot 来源的条目前加 [来源] 标注；user_id 为空即来自 _on_plugin_message / _add_peer_message）
     new_msgs_str = "\n".join(
-        ((_fmt_time(m.time) if config.aigfm_show_message_time else "")
+        ((_fmt_time(m.time, timezone_name) if config.aigfm_show_message_time else "")
          + (f"[{m.user_name}]: '{m.content}'" if not m.user_id else f"{m.user_name}: '{m.content}'"))
         for m in merged_chunk
     )
@@ -281,6 +297,7 @@ def build_prompt(
 若上述风格要求与你的知识有冲突，以你的知识为优先。
 
 ## 当前状态
+{current_time_str}
 社交能量：{social_energy:.0%}（{_energy_description(social_energy)}）
 （这会影响你是否想说话、回复的热情程度，也影响你是否想折腾群里的功能——能量偏低时不要代为执行命令）
 
@@ -474,6 +491,7 @@ def _build_recent_str(
     bot_name: str,
     window: float,
     new_messages: list[ChatMessage] | None = None,
+    timezone_name: str = "Asia/Shanghai",
     show_time: bool = False,
 ) -> str:
     """合并最近消息和 ContextBus 消息，按时间排序（同一条插件响应只保留一份）
@@ -489,15 +507,15 @@ def _build_recent_str(
         source = msg.source_plugin or "其它插件"
         text = _bus_entry_text(msg)
         if (source, text) not in batch_keys:
-            entries.append((msg.timestamp, f"{_fmt_time(msg.timestamp) if show_time else ''}[{source}] {bot_name}: {text}"))
+            entries.append((msg.timestamp, f"{_fmt_time(msg.timestamp, timezone_name) if show_time else ''}[{source}] {bot_name}: {text}"))
         bus_keys.add((source, text))
 
     for msg in recent:
         if (msg.user_name, msg.content) in bus_keys:
             continue
-        entries.append((msg.time, f"{_fmt_time(msg.time) if show_time else ''}{msg.user_name}: {msg.content}"))
+        entries.append((msg.time, f"{_fmt_time(msg.time, timezone_name) if show_time else ''}{msg.user_name}: {msg.content}"))
 
-    entries.sort(key=lambda x: x[0])
+    entries.sort(key=lambda x: to_utc(x[0], timezone_name))
     return "\n".join(text for _, text in entries) or "无"
 
 

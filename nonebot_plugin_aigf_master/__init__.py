@@ -40,6 +40,7 @@ from .plugin_invoker import PluginInvoker
 from .preset_store import PresetStore
 from .processor import MessageProcessor
 from .search_client import create_search_client
+from .time_utils import event_time, now_local, seconds_between, validate_timezone
 
 __plugin_meta__ = PluginMetadata(
     name="AI群友（增强版）", description="群聊特化LLM聊天机器人（增强版），具备表情包管理、记忆存储、联网搜索、跨插件感知、插件调用、命令学习等能力。",
@@ -60,10 +61,11 @@ _llm = LLMClient(plugin_config.aigfm_llm_api_key, plugin_config.aigfm_llm_base_u
 _memes = MemeStore(_data_dir, _cache_dir)
 _presets = PresetStore(_config_dir)
 _bus = ContextBus(plugin_config.aigfm_context_max_messages)
-_invoker = PluginInvoker()
+_invoker = PluginInvoker(plugin_config.aigfm_timezone)
 _learner = CommandLearner(
     _data_dir,
     min_confidence=plugin_config.aigfm_learn_min_confidence,
+    timezone_name=plugin_config.aigfm_timezone,
 )
 _image_handler = ImageHandler(_cache_dir)
 _image_gen = ImageGenClient(
@@ -138,7 +140,7 @@ def _get_processor(group_id: int) -> MessageProcessor:
     if group_id not in _processors:
         _processors[group_id] = MessageProcessor(
             group_id=str(group_id), llm=_llm,
-            memory=MemoryStore(str(group_id), _data_dir),
+            memory=MemoryStore(str(group_id), _data_dir, plugin_config.aigfm_timezone),
             memes=_memes, presets=_presets,
             context_bus=_bus, invoker=_invoker, learner=_learner,
             search=_search, config=plugin_config, peer_client=_peer_client,
@@ -436,7 +438,7 @@ def _on_image_done(group_id: int):
 def _add_peer_message(group_id: int, source: str, content: str, reset_timer: bool = True):
     """将其它 bot 推送的消息加入消息缓冲区"""
     msg = ChatMessage(
-        time=datetime.now(),
+        time=now_local(plugin_config.aigfm_timezone),
         user_name=source,
         content=content,
         user_id="",
@@ -449,7 +451,7 @@ def _add_peer_message(group_id: int, source: str, content: str, reset_timer: boo
         _group_last_time[group_id] = asyncio.get_event_loop().time()
 
 
-def _add_notice_message(group_id: int, content: str):
+def _add_notice_message(group_id: int, content: str, sent_at: datetime | None = None):
     """将群系统通知（戳一戳/禁言/进出群/消息撤回）加入消息缓冲区
 
     user_id 留空 → 渲染为 `[系统]: '内容'`，LLM 可区分系统通知与群友发言
@@ -457,7 +459,7 @@ def _add_notice_message(group_id: int, content: str):
     if group_id not in _group_chunks:
         _group_chunks[group_id] = []
     _group_chunks[group_id].append(ChatMessage(
-        time=datetime.now(),
+        time=sent_at or now_local(plugin_config.aigfm_timezone),
         user_name="系统",
         content=content,
         user_id="",
@@ -553,7 +555,8 @@ async def _batch_processor(group_id: int):
                 effective_timeout = plugin_config.aigfm_incomplete_timeout
             elif len(chunk) >= 2:
                 prev = chunk[-2]
-                if last_msg.user_id == prev.user_id and (last_msg.time - prev.time).total_seconds() < plugin_config.aigfm_merge_window:
+                if (last_msg.user_id == prev.user_id and
+                        0 <= seconds_between(last_msg.time, prev.time, plugin_config.aigfm_timezone) < plugin_config.aigfm_merge_window):
                     effective_timeout = plugin_config.aigfm_incomplete_timeout
             reached_time = (now - last_time) >= effective_timeout
 
@@ -762,7 +765,7 @@ async def handle_auto_chat(bot: Bot, event: GroupMessageEvent):
         instant += "\n[图片解析中]\n"
 
     msg = ChatMessage(
-        time=datetime.now(),
+        time=event_time(event, plugin_config.aigfm_timezone),
         user_name=str(event.get_user_id()),
         user_id=event.get_user_id(),
         content=instant,
@@ -834,13 +837,17 @@ async def handle_group_notice(bot: Bot, event: Event):
     if not text:
         return
     logger.info(f"[通知] 群{group_id}: {text}")
-    _add_notice_message(group_id, text)
+    _add_notice_message(group_id, text, event_time(event, plugin_config.aigfm_timezone))
 
 
 # ========== 启动 ==========
 
 @get_driver().on_startup
 async def _on_startup():
+    timezone_name = validate_timezone(plugin_config.aigfm_timezone)
+    logger.success(
+        f"[启动] 消息时间: {'开启' if plugin_config.aigfm_show_message_time else '关闭'} | 时区: {timezone_name}"
+    )
     logger.success(f"[启动] 图片理解模式: {plugin_config.aigfm_image_mode}")
     await _resolve_llm_multimodal()
     anime_backend = effective_backend()
@@ -872,7 +879,7 @@ async def _on_startup():
     def _on_plugin_message(group_id: int, source: str, content: str, reset_timer: bool = True):
         """将插件/bot消息添加到消息缓冲区"""
         msg = ChatMessage(
-            time=datetime.now(),
+            time=now_local(plugin_config.aigfm_timezone),
             user_name=source,
             content=content,
             user_id="",

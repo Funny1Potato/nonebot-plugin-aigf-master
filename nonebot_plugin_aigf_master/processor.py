@@ -29,6 +29,7 @@ from .preset_store import PresetStore
 from .prompt_builder import build_prompt
 from .response_parser import extract_command_learning, extract_memory_ops, extract_reply_segments, parse_llm_response
 from .search_client import SearchClient
+from .time_utils import now_local, seconds_between, to_timezone
 
 
 def _command_head(command: str) -> str:
@@ -203,6 +204,10 @@ class MessageProcessor:
             return self.config.aigfm_image_mode
         return "llm" if self.llm.multimodal else "vlm"
 
+    def _now(self) -> datetime:
+        """配置时区下的当前时间"""
+        return now_local(self.config.aigfm_timezone)
+
     async def load_preset(self, name: str) -> bool:
         preset = self.presets.get(name)
         if not preset:
@@ -219,7 +224,7 @@ class MessageProcessor:
     def _log_invocation(self, command: str, parts: list[dict], user_id, label: str) -> None:
         """记一笔代为执行的命令（供 prompt 展示 + 供「最近调用过相同命令」去重比对）"""
         self._invoke_log.append(_Invocation(
-            time=datetime.now(), command=command,
+            time=self._now(), command=command,
             parts_key=_parts_key(parts), user_id=str(user_id), label=label,
         ))
         keep = max(1, self.config.aigfm_invoke_dedup_records)
@@ -237,15 +242,17 @@ class MessageProcessor:
         - 展示条数固定，prompt 不随 aigfm_invoke_dedup_records 膨胀
         - 带相对时间，便于模型判断"之后有没有新要求"
         """
-        now = datetime.now()
+        now = self._now()
+        timezone_name = self.config.aigfm_timezone
         window = self._dedup_window()
         visible = [rec for rec in self._invoke_log
-                   if window == 0 or (now - rec.time).total_seconds() <= window]
+                   if window == 0 or 0 <= seconds_between(now, rec.time, timezone_name) <= window]
         lines: list[str] = []
         for rec in visible[-_LEDGER_DISPLAY:]:
-            delta = (now - rec.time).total_seconds()
+            rec_time = to_timezone(rec.time, timezone_name)
+            delta = seconds_between(now, rec.time, timezone_name)
             rel = "刚刚" if delta < 60 else f"{int(delta // 60)} 分钟前"
-            lines.append(f"- {rec.time.strftime('%H:%M:%S')}（{rel}）{rec.label}")
+            lines.append(f"- {rec_time.strftime('%H:%M:%S')}（{rel}）{rec.label}")
         return lines
 
     def _find_recent_same(self, command: str, parts: list[dict], user_id) -> bool:
@@ -254,11 +261,12 @@ class MessageProcessor:
         命中条件：身份全等，且记录在时间窗口内（窗口为 0 时不限时间）。
         拦截范围 = 「时间窗口内」∩「台账保留的最近 N 条」（N 由 aigfm_invoke_dedup_records 控制）。
         """
-        now = datetime.now()
+        now = self._now()
+        timezone_name = self.config.aigfm_timezone
         window = self._dedup_window()
         key, uid = _parts_key(parts), str(user_id)
         return any(
-            (window == 0 or (now - rec.time).total_seconds() <= window)
+            (window == 0 or 0 <= seconds_between(now, rec.time, timezone_name) <= window)
             and rec.command == command and rec.parts_key == key and rec.user_id == uid
             for rec in self._invoke_log
         )
@@ -267,7 +275,7 @@ class MessageProcessor:
         """拒绝调用：记进最近消息（下一轮 LLM 能看见）并返回给本次调用方"""
         logger.info(f"[调用] 拒绝: command={command}（{reason}）")
         self.recent_messages.append(ChatMessage(
-            time=datetime.now(), user_name=self.bot_name,
+            time=self._now(), user_name=self.bot_name,
             content=f"已拒绝调用命令「{command}」（{reason}）",
         ))
         return f"本次调用被拒绝：{reason}。不要重试这条命令；可以改用其它方式，或先和群友说明情况。"
@@ -432,6 +440,7 @@ class MessageProcessor:
             invoked_recent=self._recent_invocations(),
             context_bus_messages=bus_messages,
             preset=preset, image_mode=self._image_mode, config=self.config,
+            now=self._now(),
         )
 
         # 调用 LLM
@@ -625,7 +634,7 @@ class MessageProcessor:
                 # 记录 bot 自述，让下一次批处理时 LLM 知道这条命令是自己发起的（含选用身份）
                 # 投递成功/超时/出错都要记，否则 LLM 会重复调用同一条命令
                 self.recent_messages.append(ChatMessage(
-                    time=datetime.now(),
+                    time=self._now(),
                     user_name=self.bot_name,
                     content=f"已调用命令「{command}」（user_id={uid}）",
                 ))
@@ -660,7 +669,7 @@ class MessageProcessor:
                 )
                 self._consume_invoke_energy()
                 self.recent_messages.append(ChatMessage(
-                    time=datetime.now(),
+                    time=self._now(),
                     user_name=self.bot_name,
                     content=f"已调用命令「{command}」（{peer_name}，user_id={uid}）",
                 ))
@@ -678,7 +687,7 @@ class MessageProcessor:
                 logger.info(f"[生图] 开始: prompt={prompt[:60]}, size={size_desc or '默认方形'}, reference={reference_id or '无'}, user_id={uid}")
                 # 防重复：立即写自述，后台完成后另写一条结果自述
                 self.recent_messages.append(ChatMessage(
-                    time=datetime.now(), user_name=self.bot_name,
+                    time=self._now(), user_name=self.bot_name,
                     content=f"已开始生成图片「{prompt}」",
                 ))
                 task = asyncio.create_task(self._generate_image_bg(prompt, size_desc, uid, reference_id))
@@ -699,7 +708,7 @@ class MessageProcessor:
         try:
             if not (self._bot and self.image_gen):
                 self.recent_messages.append(ChatMessage(
-                    time=datetime.now(), user_name=self.bot_name,
+                    time=self._now(), user_name=self.bot_name,
                     content="图片生成失败：生图功能未就绪",
                 ))
                 return
@@ -732,7 +741,7 @@ class MessageProcessor:
             )
             if not result:
                 self.recent_messages.append(ChatMessage(
-                    time=datetime.now(), user_name=self.bot_name,
+                    time=self._now(), user_name=self.bot_name,
                     content=f"图片生成失败：服务未返回图片（「{prompt}」）",
                 ))
                 return
@@ -745,7 +754,7 @@ class MessageProcessor:
                     b64 = base64.b64encode(resp.content).decode()
             if not b64:
                 self.recent_messages.append(ChatMessage(
-                    time=datetime.now(), user_name=self.bot_name,
+                    time=self._now(), user_name=self.bot_name,
                     content="图片生成失败：无法获取图片数据",
                 ))
                 return
@@ -764,13 +773,13 @@ class MessageProcessor:
                     desc_text = ""
             logger.success(f"[生图] 已生成并发送: {prompt[:60]} ({size})")
             self.recent_messages.append(ChatMessage(
-                time=datetime.now(), user_name=self.bot_name,
+                time=self._now(), user_name=self.bot_name,
                 content=f"图片已生成：「{prompt}」（{size}）{desc_text}{reference_note}",
             ))
         except Exception as e:
             logger.error(f"[生图] 失败: {e}")
             self.recent_messages.append(ChatMessage(
-                time=datetime.now(), user_name=self.bot_name,
+                time=self._now(), user_name=self.bot_name,
                 content=f"图片生成失败：{e}",
             ))
 
@@ -796,10 +805,10 @@ class MessageProcessor:
     def _record_bot_reply(self, segments: list[ReplySegment]):
         for seg in segments:
             if seg.type == "text":
-                self.recent_messages.append(ChatMessage(time=datetime.now(), user_name=self.bot_name, content=seg.content))
+                self.recent_messages.append(ChatMessage(time=self._now(), user_name=self.bot_name, content=seg.content))
             elif seg.type == "meme":
                 meme = self.memes.all_memes.get(seg.meme_id)
                 desc = meme.description if meme else seg.meme_id
-                self.recent_messages.append(ChatMessage(time=datetime.now(), user_name=self.bot_name, content=f"[表情包] {desc}"))
+                self.recent_messages.append(ChatMessage(time=self._now(), user_name=self.bot_name, content=f"[表情包] {desc}"))
             elif seg.type == "at":
-                self.recent_messages.append(ChatMessage(time=datetime.now(), user_name=self.bot_name, content=f"@{seg.user_name}"))
+                self.recent_messages.append(ChatMessage(time=self._now(), user_name=self.bot_name, content=f"@{seg.user_name}"))

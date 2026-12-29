@@ -43,7 +43,7 @@
 - 💬 **口语化回复**：像平时聊天一样自然，回复长度有变化，允许敷衍
 - 📨 **消息合并**：同一用户连续消息自动合并，避免碎片化上下文
 - ⏱️ **不完整消息检测**：纯 @ 消息或连续发送时自动延长等待时间
-- 🕐 **消息时间标注**：可选为 LLM 看到的消息加上 `[MM-DD HH:MM]` 时间前缀（`AIGFM_SHOW_MESSAGE_TIME`）
+- 🕐 **完整时间感知**：prompt 自动注入当前日期、时间、星期和时区；可选为 LLM 看到的消息加上 `[YYYY-MM-DD HH:MM]` 发送时间前缀（`AIGFM_SHOW_MESSAGE_TIME`）
 - 📄 **完整消息类型**：合并聊天记录、小程序/卡片、XML，以及 QQ 表情/语音/视频/群文件/链接分享/推荐名片/位置/音乐/骰子等共 18 种消息段均可解析（纯此类消息不再被丢弃）
 - 🔔 **群系统通知**：戳一戳、禁言/解禁、新人进群、退群被踢、消息撤回会以 `[系统]` 消息进入 LLM 上下文
 - 🔒 **强制 JSON 输出**：确保 LLM 始终返回正确格式
@@ -126,7 +126,8 @@ AIGFM_BATCH_TIMEOUT=30.0                # 距最后一条消息多少秒后触�
 AIGFM_INCOMPLETE_TIMEOUT=40.0           # 消息可能不完整时的等待时间/秒（默认 40.0；替代默认 30s 生效，非叠加）
 AIGFM_RECENT_MESSAGES=20                # prompt 中包含的最近历史消息条数（默认 20，最大 50）
 AIGFM_MERGE_WINDOW=5.0                  # 消息合并时间窗口/秒（默认 5.0）
-AIGFM_SHOW_MESSAGE_TIME=false           # LLM 看到的消息是否带 [MM-DD HH:MM] 时间前缀（默认 false）
+AIGFM_TIMEZONE=Asia/Shanghai            # 当前时间与消息时间使用的 IANA 时区（默认 Asia/Shanghai）
+AIGFM_SHOW_MESSAGE_TIME=false           # LLM 看到的消息是否带 [YYYY-MM-DD HH:MM] 发送时间前缀（默认 false）
 
 # --- LLM ---
 AIGFM_LLM_JSON_MODE=true                # 是否强制 LLM 输出 JSON（默认 true）
