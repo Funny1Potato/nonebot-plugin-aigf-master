@@ -3,7 +3,6 @@
 import base64
 import json
 import ssl
-from datetime import datetime
 
 import anyio
 import httpx
@@ -16,6 +15,7 @@ from .config import plugin_config
 from .context_bus import ContextBus
 from .image_handler import ImageHandler, anime_section_text
 from .models import PluginMessage
+from .time_utils import now_local
 
 
 def register_hooks(bus: ContextBus, image_handler: ImageHandler,
@@ -67,7 +67,7 @@ def register_hooks(bus: ContextBus, image_handler: ImageHandler,
             if seg["type"] == "text" and seg["text"]:
                 bus.push(PluginMessage(
                     content=seg["text"], source_plugin=source,
-                    group_id=group_id, timestamp=datetime.now(), message_type="text",
+                    group_id=group_id, timestamp=now_local(plugin_config.aigfm_timezone), message_type="text",
                 ))
                 if on_plugin_message:
                     on_plugin_message(group_id, source, seg["text"])
@@ -216,7 +216,7 @@ async def _process_image_bytes(bus: ContextBus, image_handler: ImageHandler, ima
 
     bus.push(PluginMessage(
         content=content, source_plugin=source,
-        group_id=group_id, timestamp=datetime.now(), message_type="image",
+        group_id=group_id, timestamp=now_local(plugin_config.aigfm_timezone), message_type="image",
     ))
 
     if on_plugin_message and content:

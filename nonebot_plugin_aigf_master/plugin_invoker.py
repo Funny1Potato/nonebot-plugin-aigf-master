@@ -1,7 +1,6 @@
 """插件调用器：通过 synthetic event 调用本实例其它插件"""
 
 import asyncio
-from datetime import datetime
 from typing import Literal
 
 from nonebot import get_driver, logger
@@ -9,6 +8,7 @@ from nonebot.adapters.onebot.v11 import GroupMessageEvent, Message
 from nonebot.message import handle_event
 
 from .message_builder import compose_messages
+from .time_utils import DEFAULT_TIMEZONE, now_local
 
 # nonebot 的 Event 基类允许额外字段（ConfigDict(extra="allow")），用它标记合成事件，
 # 不碰任何插件会读取的协议字段
@@ -38,7 +38,8 @@ class PluginInvoker:
     因此不含跨群共享的可变状态。
     """
 
-    def __init__(self):
+    def __init__(self, timezone_name: str = DEFAULT_TIMEZONE):
+        self._timezone_name = timezone_name
         # {id(event): event}，强引用避免 id 被复用
         self._synthetic: dict[int, object] = {}
 
@@ -79,8 +80,7 @@ class PluginInvoker:
 
         return "ok"
 
-    @staticmethod
-    async def _create_synthetic_event(bot, group_id: int, command: str, user_id: int = 0,
+    async def _create_synthetic_event(self, bot, group_id: int, command: str, user_id: int = 0,
                                       parts: list[dict] | None = None,
                                       sender_name: str = "aigf_user") -> GroupMessageEvent:
         """创建模拟的群消息事件（消息拼装与回复发送共用 message_builder.compose_messages）"""
@@ -91,7 +91,7 @@ class PluginInvoker:
         composed = await compose_messages(
             bot, group_id, [{"type": "text", "content": command}] + list(parts or []))
         message = composed.messages[0] if composed.messages else Message()
-        now = datetime.now()
+        now = now_local(self._timezone_name)
         return GroupMessageEvent(
             time=int(now.timestamp()),
             self_id=int(bot.self_id) if bot else 0,

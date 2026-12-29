@@ -1,21 +1,23 @@
 """命令学习器：通过 LLM 学习命令，支持编辑和删除"""
 
 import json
-from datetime import datetime
 from pathlib import Path
 
 import anyio
 from nonebot import logger
 
 from .models import PluginCommand
+from .time_utils import DEFAULT_TIMEZONE, now_local
 
 
 class CommandLearner:
     """通过 LLM 学习命令，支持编辑和删除"""
 
-    def __init__(self, data_dir: Path, min_confidence: int = 3):
+    def __init__(self, data_dir: Path, min_confidence: int = 3,
+                 timezone_name: str = DEFAULT_TIMEZONE):
         self._data_dir = data_dir
         self._min_confidence = min_confidence
+        self._timezone_name = timezone_name
 
         self._commands_file = data_dir / "learned_commands.json"
         self._peer_commands_file = data_dir / "peer_commands.json"
@@ -80,7 +82,7 @@ class CommandLearner:
                 "usage": usage,
                 "examples": examples or [],
                 "confidence": 1,
-                "first_seen": datetime.now().strftime("%Y-%m-%d"),
+                "first_seen": now_local(self._timezone_name).strftime("%Y-%m-%d"),
             }
 
         conf = target[name]["confidence"]
